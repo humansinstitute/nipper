@@ -1,0 +1,18 @@
+{
+  "rules": [
+    {
+      "npub": "npub1rwzv24nmzfjypx2a8m264ws9vht3uxp5vpypnluuzl67n4waq78suk0wul",
+      "credential": "demo",
+      "action": "github.repo",
+      "resource": "acme/private",
+      "effect": "deny"
+    },
+    {
+      "npub": "npub1rwzv24nmzfjypx2a8m264ws9vht3uxp5vpypnluuzl67n4waq78suk0wul",
+      "credential": "demo",
+      "action": "github.repo",
+      "resource": "acme/*",
+      "effect": "allow"
+    }
+  ]
+}

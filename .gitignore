@@ -1,0 +1,14 @@
+/target
+/desktop/target
+/desktop/gen
+/node_modules
+/dist
+/tmp/docs/handoffs/
+
+/tmp/
+/release/
+.DS_Store
+.env*
+*.key
+*.p12
+*.vault
