@@ -1,98 +1,59 @@
-# Nipper 0.1
+# Nipper 0.2.0
 
-Apple silicon users can [install the memory-only Mac preview](MACOS.md). See [release instructions](RELEASE.md) for local builds.
-Grant a Nostr identity one specific use of a credential. An external signer authorizes exact CLI arguments. A local Rust daemon verifies the event, applies allow/deny rules and makes a fixed HTTPS call. Agents get a success result or a generic error. No shell, subprocess, arbitrary flags, sign-in service, relay or live approval prompt is involved.
+**Trusted agents, trusted CLIs and disposable credentials only.** Same-user processes can administer the service. Any permitted CLI runs with daemon privileges and can read its credentials, files and network. Use a disposable account. Never connect this preview to production, real credentials or untrusted agents.
 
-**Experimental.** Use disposable data pending independent review and platform testing. Anyone controlling the service account, administrator, system or desktop can access secrets. A different Unix user and a restricted execution socket are essential for untrusted agents.
+Nipper runs a fixed executable with administrator-selected secrets and agent-selected arguments. An external signer authorizes each request. There are no approval prompts. The default is deny and any matching deny wins.
 
-## Quickstart without provider access
+## Try it
 
-Use a recent stable Rust toolchain (Rust 1.92 or newer for the desktop). From this directory run
+For Apple silicon see [MACOS.md](MACOS.md). For manual sockets, vaults and migration see [SERVICE.md](SERVICE.md). For builds see [RELEASE.md](RELEASE.md).
 
-```sh
-cargo test --locked -- --nocapture
-cargo build --locked
-```
+Run `cargo test --locked --test demo` with Rust 1.98 on macOS or Linux. The disposable demo installs an unfamiliar test program in a temporary directory, creates two signers, runs A and B with separate tokens plus a shared secret, checks authorization, output suppression, replay, cancellation and repair, then removes its fixtures. It contacts no provider. Test keys are public fixtures.
 
-The disposable demo starts the real daemon, imports a reviewed policy, simulates access and pipes a test signature through the CLI. The signed CLI example deliberately targets a denied repo. Separate daemon tests run successful signed requests against loopback mocks for both providers. Dependency installation may require network access. Only test code contains a signer or mock destination override.
+For a local desktop demo, save a disposable secret named tokenA. Paste [the sample policy](examples/disposable.json) into Review & import. It targets /usr/bin/true and a public fixture identity. Verify the path and SHA-256, review and apply. Simulate `deploy web` and `deploy private web` to see allow and deny. The simulator checks the active policy and executable without running it. Activity shows the latest 100 agent requests in memory.
 
-For a local hands-on session, use one trusted shell with jq. The example signer is **publicly reproducible**. Never grant the example identity a real credential.
+## Configure
 
-```sh
-umask 077
-runtime=$(mktemp -d /tmp/nipper.XXXXXXXX)
-export NIPPER_ADMIN="$runtime/admin.sock" NIPPER_SOCKET="$runtime/exec.sock"
-export PATH="$PWD/target/debug:$PATH"
-nipperd --memory &
-daemon=$!
-while [ ! -S "$NIPPER_SOCKET" ]; do kill -0 "$daemon" || break; sleep 0.1; done
-echo '{"op":"put","id":"demo","value":{"action":"github.repo","token":"disposable"}}' | nipper admin
-review=$(jq -c '. + {op:"review"}' examples/disposable.json | nipper admin)
-printf '%s\n' "$review" | jq '{before,after}'
-```
+1. Save named secrets under Secrets. Creation and confirmed rotation apply immediately. Rotation shows the affected templates and rules. Remove references before deletion.
+2. Add each agent's display name and canonical npub. Keep the signing key outside Nipper.
+3. Give each template a public name, identifier and trusted canonical absolute executable path. Enter a whitespace-separated command matching the executable filename. For example, two templates for the same tool could use these commands.
 
-Inspect the full replacement. If it is correct, activate the exact reviewed list and try the simulator.
+   ```text
+   CAPROVER_APP_TOKEN=<tokenA> caprover *
+   CAPROVER_APP_TOKEN=<tokenB> caprover *
+   ```
 
-```sh
-printf '%s\n' "$review" | jq -c '{op:"apply",review,rules:.after}' | nipper admin
-jq -c '.rules[0] | {op:"simulate",npub,credential,args:["gh","repo","view","acme/api"]}' examples/disposable.json | nipper admin
-# allow. Replace acme/api with acme/private to see deny.
-echo '{"op":"status"}' | nipper admin
-nipper prepare --credential demo -- gh repo view acme/private
-```
+   Multiple bindings and fixed arguments are supported, for example `ACCESS_TOKEN=<primary> ACCOUNT_KEY=<second> tool --profile staging * --quiet`. Use uppercase environment identifiers. The single standalone star inserts each supplied argument unchanged, including the subcommand. No shell expansion, quoting or interpolation occurs. Secret references are permitted only as whole environment values. Never paste values into labels, fixed arguments, rules, JSON policy or command lines.
+4. Add permissions for one npub and template at a time. Patterns match the complete agent argument vector before insertion. Use a single space between tokens. `list` matches only that one argument. `deploy *` matches bare deploy and any suffix. `deploy -a private *` denies that prefix when configured as deny. A single `*` covers even empty argv. No partial globs. One argument containing a space differs from two arguments. Use JSON arrays in the simulator for this case.
+5. Review the entire proposed policy and every executable fingerprint before applying. Compare against independently trusted files. Review replaces the whole draft and apply replaces active policy. Reload discards drafts. Executable changes disable access until approved again. Remove or repair unavailable templates, then review again. Changes to executable dependencies and interpreters are outside the fingerprint.
 
-### Desktop
+**Wildcard grants can let an agent redirect credentials, select plugins, write files or run code.** Exact denies do not cover alternate spellings, aliases, reordered options or extra arguments. Prefer exact allows and reviewed wrappers with pinned destinations. Provider permissions still apply. No generic option filter can secure an arbitrary CLI.
 
-Install Node 22.12+ and the [Tauri system prerequisites](https://v2.tauri.app/start/prerequisites/) including WebKitGTK 4.1 on Linux or Xcode command line tools on macOS. Keep the daemon running and launch from the same trusted shell.
+## Signed agent requests
+
+Prepare the exact invocation first. Pass the returned event to a trusted external Nostr signer. For each pair below the second command reads a single `Nostr <standard-base64-of-signed-event-JSON>` authorization line from stdin through EOF.
 
 ```sh
-npm ci --ignore-scripts
-npm run build
-cargo run --locked --manifest-path desktop/Cargo.toml
+nipper prepare list
+nipper list
+nipper prepare describe caprover-a
+nipper describe caprover-a
+nipper prepare caprover-a -- deploy -a web
+nipper caprover-a -- deploy -a web
 ```
 
-Vault adds and removes credentials. Policies supports editing rules, pasting JSON templates, comparing complete current and proposed lists and activating a reviewed replacement. Simulator checks the active policy only. Activity shows the last 100 execution decisions. Reload discards drafts. Close the app before ending the disposable session.
+Inspect the body and tags before signing. The CLI reconstructs the exact JSON body with the current service instance. All three operations POST to http://nipper.local/v1/exec over the execution Unix socket. NIP-98 kind 27235 signs empty content, URL, method, SHA-256 payload and a fresh 48-hex nonce tag. Preserve tags exactly. Clock difference must be under 60 seconds. Event IDs are single use. Prepare again after changes, restart or expiry. Only the instance challenge is unauthenticated on this socket.
 
-```sh
-kill "$daemon"
-wait "$daemon" || true
-rm "$runtime/admin.sock" "$runtime/exec.sock"
-rmdir "$runtime"
-```
+List and describe return public metadata, usage and matching allow and deny patterns for available authorized templates. They omit paths, injection settings, secrets and other agents. Execution returns JSON with ok and exit. The CLI exits with the child's exit code (128 plus signal on signal termination). Timeout, launch failure, cancellation and refusal return a generic error. A failure does not imply that no side effects occurred.
 
-## Agent protocol
+### Optional command results
 
-Give the agent only NIPPER_SOCKET and the CLI. Run prepare, pass its event to your own external signer and pipe one complete Authorization value to the matching exec invocation.
+By default stdout and stderr are suppressed. For a reviewed read command such as `gh pr list`, enable **Return trusted stdout** on its template or set `"trusted_stdout": true` in policy JSON. Every authorized invocation, including a nonzero exit, can then return a stdout string. Stderr stays suppressed. The daemon captures stdout in a temporary file, masks exact injected secret values and returns null for invalid UTF-8 or output above 65536 bytes before or after masking. It never adds stdout to activity.
 
-```sh
-nipper prepare --credential release -- caprover deploy -a web
-# External signer supplies stdin for this command
-nipper exec --auth-stdin --credential release -- caprover deploy -a web
-```
+**Redaction cannot hide partial, encoded, transformed or derived secrets.** Commands can print unrelated sensitive data or intentionally leak values. Keep output off unless the CLI, options, agent and result are all trusted. Treat output as untrusted data.
 
-Prepare fetches a public generation ID via POST /instance. Its output contains body (the exact UTF-8 JSON string) and event (unsigned). The signer should verify the body and tags before adding pubkey, id and Schnorr sig per [NIP-01](https://github.com/nostr-protocol/nips/blob/master/01.md). Supply `Nostr <standard-base64-of-signed-event-JSON>` on stdin. Keep this one-use bearer proof out of argv, logs and history. No private key belongs in Nipper.
+## Administration and limits
 
-The [NIP-98](https://github.com/nostr-protocol/nips/blob/master/98.md) profile requires kind 27235, empty content and exactly one each of u = http://nipper.local/v1/exec, method = POST and payload = lowercase SHA-256 hex of the exact body. This logical URL is used only over the Unix socket. Event time must differ from daemon time by less than 60 seconds. Repeated event IDs fail, including after denial or upstream failure. Identical events in one second collide. A restart or committed admin mutation invalidates prepared bodies. Prepare again after any change. Avoid automatic retries of deployments after ambiguous failures.
+`nipper admin` accepts one JSON request on private stdin. See [admin](schemas/admin.json), [policy](schemas/policy.json) and [agent body](schemas/exec.json) schemas for structure. The daemon also enforces references, grammar and limits. Use status to inspect secret names, instance, fingerprints, policy and activity. Put creates, rotate requires the current instance, remove rejects referenced names. Review returns before, after, fingerprints and a one-use ticket. Apply requires the same policy and ticket. Simulate takes npub, template and args.
 
-HTTP/1.1 accepts one POST per connection with Host nipper.local, Content-Type application/json and Content-Length. Use CRLF and one space after each header colon. No duplicate headers or transfer encoding. Header and body limits are 8192 and 65536 bytes. See [execution schema](schemas/exec.json). The daemon checks signatures before parsing commands.
-
-## Supported operations
-
-| Exact CLI arguments | Action | Credential and result |
-| --- | --- | --- |
-| `gh repo view owner/repo` | github.repo | GitHub bearer token. GET api.github.com/repos/owner/repo. Reports HTTP 200 access only, including public repositories. |
-| `caprover deploy -a web` | caprover.deploy | CapRover session token in x-captain-auth. Sends a version 2 captainDefinitionContent with the configured image to the configured app. Status 101 means deployment accepted, with no claim of completion. |
-
-No upstream content, headers or exception text are returned. Redirects are disabled. Only the administrator sets a CapRover HTTPS origin (canonical, no trailing slash), app and image. Use trusted registry digests and least-privilege provider credentials. A mutable tag can change the code deployed. Treat the deployment environment as sensitive.
-
-Example disposable admin input for CapRover
-
-```json
-{"op":"put","id":"release","value":{"action":"caprover.deploy","token":"disposable","origin":"https://captain.example.invalid","app":"web","image":"example/web:demo"}}
-```
-
-Use the private socket via `nipper admin` with a single JSON object on stdin. Never put real tokens in command lines or shell history. See [admin requests](schemas/admin.json) and [templates](schemas/template.json). The daemon also validates Bech32 checksums, curve keys, origins and credential references. Remove deletes associated rules. Aliases cannot be overwritten. Only the latest review ticket works, once, against exactly its rules. Empty rules revoke all grants. Up to 64 credentials and 128 rules are supported.
-
-Rules require one exact npub, credential alias and action. Resource segments use 1–63 lowercase ASCII letters, digits or hyphens, starting with a letter or digit. A whole segment may be * in a rule. GitHub requires two segments, CapRover one. The pinned app must match even under a wildcard. Any matching deny wins independently of order. Everything else defaults to deny.
-
-Read [service and isolation guidance](SERVICE.md) before running beyond the demo.
+Limits include 64 secrets of 4096 bytes each, 64 templates, 128 agents, 256 rules, policy under 48000 bytes, 64 nonempty arguments of 1024 bytes each without controls and 65536-byte requests. Identifiers start with an ASCII letter or digit and permit letters, digits, underscores and hyphens up to 63 bytes. Template IDs reserve admin, prepare, list and describe.

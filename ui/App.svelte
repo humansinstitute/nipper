@@ -1,444 +1,626 @@
 <script lang="ts">
   import { invoke } from "@tauri-apps/api/core";
-  import { onMount, tick } from "svelte";
-  type Rule = {
-    npub: string;
-    credential: string;
-    resource: string;
-    action: string;
-    effect: string;
+  import { onMount } from "svelte";
+  type Policy = {
+    agents: { label: string; npub: string }[];
+    templates: {
+      id: string;
+      label: string;
+      executable: string;
+      command: string;
+      trusted_stdout?: boolean;
+    }[];
+    rules: {
+      npub: string;
+      template: string;
+      effect: string;
+      pattern: string;
+    }[];
   };
-  type Credential = {
-    id: string;
-    action: string;
-    origin: string;
-    image: string;
-    app: string;
-  };
-  type Data = {
-    rules: Rule[];
-    credentials: Credential[];
+  type Pins = Record<string, string>;
+  type Status = {
+    instance: string;
+    pins: Pins;
+    current: Pins;
+    policy: Policy;
+    secrets: string[];
     encrypted: boolean;
-    audit: { time: number; actor: string; result: string; action: string }[];
+    audit: { actor: string; action: string; result: string; time: number }[];
   };
-  let data: Data = $state({
-    rules: [],
-    credentials: [],
+  const pages = [
+    "Secrets",
+    "Agents",
+    "Templates",
+    "Permissions",
+    "Review & import",
+    "Simulator",
+    "Activity",
+  ];
+  let page = $state("Secrets"),
+    busy = $state(false),
+    message = $state(""),
+    id = $state(""),
+    value = $state(""),
+    text = $state(""),
+    npub = $state(""),
+    template = $state(""),
+    args = $state(""),
+    result = $state("");
+  let draft = $state<Policy>({ agents: [], templates: [], rules: [] });
+  let data = $state<Status>({
+    instance: "",
+    pins: {},
+    current: {},
+    policy: { agents: [], templates: [], rules: [] },
+    secrets: [],
     encrypted: false,
     audit: [],
   });
-  let page = $state("Vault"),
-    connected = $state(false),
-    msg = $state(""),
-    id = $state(""),
-    token = $state(""),
-    origin = $state(""),
-    app = $state(""),
-    image = $state(""),
-    action = $state("github.repo");
-  let draft: Rule[] = $state([]),
-    review: { before: Rule[]; after: Rule[]; review: string } | null =
-      $state(null);
-  let npub = $state(""),
-    credential = $state(""),
-    resource = $state(""),
-    effect = $state("allow"),
-    template = $state(""),
-    confirm = $state("");
-  let selected = $derived(data.credentials.find((c) => c.id === credential));
-  async function call(payload: object) {
+  let reviewed: {
+    before: Policy;
+    after: Policy;
+    review: string;
+    oldPins: Pins;
+    pins: Pins;
+  } | null = $state(null);
+  let affected = $derived(
+    data.policy.templates
+      .filter((t) =>
+        t.command.split(/\s+/).some((w) => w.endsWith("=<" + id + ">")),
+      )
+      .map((t) => t.id),
+  );
+  let disabledTools = $derived(
+    data.policy.templates
+      .filter((t) => !data.pins[t.id] || data.pins[t.id] !== data.current[t.id])
+      .map((t) => t.id),
+  );
+  const pretty = (x: unknown) => JSON.stringify(x, null, 2);
+  async function call(op: string, fields: object = {}) {
     return JSON.parse(
-      await invoke<string>("manage", { body: JSON.stringify(payload) }),
+      await invoke<string>("manage", {
+        body: JSON.stringify({ op, ...fields }),
+      }),
     );
   }
-  async function run(fn: () => Promise<void>) {
-    msg = "";
+  async function perform(fn: () => Promise<void>) {
+    if (busy) return;
+    busy = true;
+    message = "";
     try {
       await fn();
     } catch {
-      msg =
-        "Request declined. Check your inputs, current review and admin socket.";
+      message =
+        "Request declined. Check the service, fields, canonical executable path and references. Review again after changes.";
+    } finally {
+      busy = false;
     }
   }
+  function reset() {
+    draft = JSON.parse(pretty(data.policy));
+    text = pretty(draft);
+    reviewed = null;
+    result = "";
+    id = value = "";
+  }
   async function refresh() {
-    connected = false;
-    data = await call({ op: "status" });
-    connected = true;
-    draft = [...data.rules];
-    review = null;
-    credential = data.credentials[0]?.id ?? "";
-    confirm = "";
+    data = await call("status");
+  }
+  async function load() {
+    await refresh();
+    reset();
+    message = "Loaded active policy";
   }
   onMount(() => {
-    void run(async () => {
-      await refresh();
-      await tick();
+    void perform(async () => {
+      await load();
       await invoke("ready");
     });
   });
-  async function put() {
-    const value = {
-      action,
-      token,
-      ...(action === "github.repo" ? {} : { origin, image, app }),
-    };
-    token = "";
-    await call({ op: "put", id, value });
-    id = "";
-    await refresh();
-    msg = "Credential saved.";
-  }
-  async function simulate() {
-    let args =
-      selected?.action === "github.repo"
-        ? ["gh", "repo", "view", resource]
-        : ["caprover", "deploy", "-a", resource];
-    msg =
-      "Active policy · " +
-      (
-        await call({ op: "simulate", credential, npub, args })
-      ).decision.toUpperCase();
-  }
-  async function check(rules: Rule[]) {
-    review = null;
-    review = await call({ op: "review", rules });
-    draft = review!.after;
-  }
-  async function apply() {
-    if (review) {
-      await call({ op: "apply", rules: review.after, review: review.review });
-      await refresh();
-      msg = "Policy active.";
+  function navigate(next: string) {
+    if (next === "Review & import" && page !== next) text = pretty(draft);
+    if (next !== page) {
+      reviewed = null;
+      result = message = value = "";
+      page = next;
     }
+    if (page === "Activity") void perform(refresh);
+  }
+  function secret(op: string, key: string) {
+    void perform(async () => {
+      await call(
+        op,
+        op === "rotate"
+          ? { id: key, value, instance: data.instance }
+          : op === "put"
+            ? { id: key, value }
+            : { id: key },
+      );
+      id = value = "";
+      reviewed = null;
+      await refresh();
+      message = "Secret store updated";
+    });
+  }
+  function review() {
+    void perform(async () => {
+      reviewed = null;
+      reviewed = await call("review", { policy: JSON.parse(text) });
+      message = "Review each change before applying";
+    });
+  }
+  function apply() {
+    void perform(async () => {
+      if (!reviewed) return;
+      await call("apply", { policy: reviewed.after, review: reviewed.review });
+      await load();
+      message = "Policy applied";
+    });
+  }
+  function simulate() {
+    result = "";
+    void perform(async () => {
+      const words = args.trim().startsWith("[")
+        ? JSON.parse(args)
+        : args.trim()
+          ? args.trim().split(/\s+/)
+          : [];
+      result = (await call("simulate", { npub, template, args: words }))
+        .decision;
+    });
   }
 </script>
 
 <aside>
-  <strong><b>✳</b> Nipper</strong><small>ACCESS CONTROL</small>
-  {#each ["Vault", "Policies", "Simulator", "Activity"] as p}
-    <button
-      class={{ active: page === p }}
-      onclick={() => {
-        page = p;
-        msg = "";
-        token = "";
-        confirm = "";
-      }}>{p}</button
-    >
-  {/each}
-  <footer>
-    <i></i>{connected
-      ? data.encrypted
-        ? "Encrypted vault"
-        : "Memory only"
-      : "Disconnected"}<br />Nipper · v0.1
-  </footer>
+  <h1>Nipper</h1>
+  <small>ACCESS CONTROL · 0.2</small>
+  <nav>
+    {#each pages as item}<button
+        disabled={busy}
+        class={{ active: page === item }}
+        onclick={() => navigate(item)}>{item}</button
+      >{/each}
+  </nav>
+  <p>
+    {data.encrypted ? "Encrypted vault" : "Memory preview · resets on exit"}
+  </p>
+  <button disabled={busy} onclick={() => perform(load)}
+    >Reload & reset draft</button
+  >
 </aside>
 <main>
   <header>
-    <h1>{page}</h1>
-    <button onclick={() => run(refresh)}>Reload & reset draft</button>
+    <h2>{page}</h2>
+    {#if page !== "Review & import"}<button
+        class="primary"
+        disabled={busy}
+        onclick={() => navigate("Review & import")}>Review draft →</button
+      >{/if}
   </header>
-  {#if msg}<p role="status">{msg}</p>{/if}
-  {#if page === "Vault"}
-    <p>
-      Credentials stay in the daemon. Agents receive only operation results.
-    </p>
-    {#each data.credentials as c}
+  <p class="warning">
+    <strong>Trusted agents and CLIs only. Use disposable credentials.</strong> Same-user
+    processes can administer this vault. Broad grants can expose credentials via CLI
+    flags, plugins or remote destinations.
+  </p>
+  {#if disabledTools.length}<p class="warning">
+      Unavailable or changed at last refresh · {disabledTools.join(", ")}.
+      Verify files before reviewing again.
+    </p>{/if}
+  {#if message}<p role="status">{message}</p>{/if}
+  <fieldset disabled={busy}>
+    {#if page === "Secrets"}
+      <p>
+        Changes take effect immediately across all templates. Remove references
+        before deleting a secret.
+      </p>
       <section>
-        <div>
-          <strong>{c.id}</strong> · {c.action}<br />{c.app}
-          {c.origin}
-          {c.image}
-        </div>
-        {#if confirm === c.id}<button
-            class="danger"
-            onclick={() =>
-              run(async () => {
-                await call({ op: "remove", id: c.id });
-                await refresh();
-              })}>Delete credential and rules</button
-          ><button onclick={() => (confirm = "")}>Cancel</button>
-        {:else}<button onclick={() => (confirm = c.id)}>Remove</button>{/if}
-      </section>
-    {:else}<article>No credentials loaded.</article>{/each}
-    <h2>Add credential</h2>
-    <article>
-      <div class="grid">
-        <label>Alias<input bind:value={id} placeholder="release" /></label>
+        <label>Secret name<input bind:value={id} placeholder="tokenA" /></label>
         <label
-          >Adapter<select bind:value={action}
-            ><option value="github.repo">GitHub · repository check</option
-            ><option value="caprover.deploy">CapRover · deploy</option></select
-          ></label
-        >
-        {#if action !== "github.repo"}<label
-            >HTTPS origin<input bind:value={origin} /></label
-          ><label>Pinned app<input bind:value={app} /></label><label
-            >Image reference<input bind:value={image} /></label
-          >{/if}
-        <label
-          >Access token<input
+          >Secret value<input
             type="password"
             autocomplete="off"
-            bind:value={token}
+            bind:value
           /></label
         >
-      </div>
-      <button class="primary" disabled={!id || !token} onclick={() => run(put)}
-        >Store credential</button
+        {#if data.secrets.includes(id)}
+          <p>
+            Rotation affects {affected.join(", ") || "no active templates"}.
+            Review these rules before replacing.
+          </p>
+          <pre>{pretty(
+              data.policy.rules.filter((r) => affected.includes(r.template)),
+            )}</pre>
+        {/if}
+        <button
+          class="primary"
+          disabled={!id || !value}
+          onclick={() =>
+            secret(data.secrets.includes(id) ? "rotate" : "put", id)}
+          >{data.secrets.includes(id)
+            ? "Confirm rotation"
+            : "Save secret"}</button
+        >
+      </section>
+      {#each data.secrets as key}<section class="row">
+          <strong>{key}</strong><button
+            onclick={() => {
+              id = key;
+              value = "";
+            }}>Rotate</button
+          ><button onclick={() => secret("remove", key)}>Delete</button>
+        </section>{/each}
+    {:else if page === "Agents"}
+      <p>
+        Register a public key for each signer. Review and apply to activate
+        draft changes.
+      </p>
+      {#each draft.agents as agent, i}
+        <section>
+          <label>Display name<input bind:value={agent.label} /></label><label
+            >Public key<input
+              bind:value={agent.npub}
+              placeholder="npub…"
+            /></label
+          >
+          <button
+            onclick={() =>
+              (draft.agents = draft.agents.filter((_, j) => j !== i))}
+            >Remove agent</button
+          >
+        </section>
+      {/each}
+      <button
+        onclick={() =>
+          (draft.agents = [...draft.agents, { label: "", npub: "" }])}
+        >+ Add agent</button
       >
-    </article>
-  {:else if page === "Activity"}
-    <p>Latest 100 execution decisions · current session</p>
-    {#each [...data.audit].reverse() as row}<article>
-        <strong>{row.result}</strong> · {row.action ?? "Unmatched"} · {new Date(
-          row.time * 1000,
-        ).toLocaleString()}<br />{row.actor ?? "Unverified"}
-      </article>{:else}<article>No executions yet.</article>{/each}
-  {:else}
-    <p>
-      {page === "Policies"
-        ? "Default deny. A deny overrides every matching allow. Use * for a whole segment."
-        : "Preview a concrete request against active rules. No network call."}
-    </p>
-    <article>
-      <label>Agent npub<input bind:value={npub} placeholder="npub1…" /></label>
-      <div class="grid">
+    {:else if page === "Templates"}
+      <p>
+        Use a trusted absolute path with all symlinks resolved. Match its
+        filename in the command. Use one * for agent arguments. Only environment
+        values accept secret references.
+      </p>
+      {#each draft.templates as t, i}
+        <section>
+          <div class="pair">
+            <label
+              >Name<input
+                bind:value={t.label}
+                placeholder="CapRover A"
+              /></label
+            ><label
+              >Identifier<input
+                bind:value={t.id}
+                placeholder="caprover-a"
+              /></label
+            >
+          </div>
+          <label
+            >Executable<input
+              bind:value={t.executable}
+              placeholder="/opt/tools/caprover"
+            /></label
+          >
+          <label
+            >Command template<input
+              bind:value={t.command}
+              placeholder="CAPROVER_APP_TOKEN=<tokenA> caprover *"
+            /></label
+          >
+          <label
+            ><input type="checkbox" bind:checked={t.trusted_stdout} /> Return trusted
+            stdout</label
+          >
+          {#if t.trusted_stdout}<p class="warning">
+              Only exact injected secrets are masked. Encoded, partial and
+              derived values may leak. Every authorized agent can read this
+              output.
+            </p>{/if}
+          {#each data.secrets as key}<button
+              onclick={() => (t.command += "<" + key + ">")}
+              >+ &lt;{key}&gt;</button
+            >{/each}
+          <button onclick={() => (t.command = t.command.trim() + " *")}
+            >+ Arguments</button
+          >
+          <button
+            onclick={() =>
+              (draft.templates = draft.templates.filter((_, j) => j !== i))}
+            >Remove template</button
+          >
+        </section>
+      {/each}
+      <button
+        onclick={() =>
+          (draft.templates = [
+            ...draft.templates,
+            { label: "", id: "", executable: "", command: "" },
+          ])}>+ Add template</button
+      >
+    {:else if page === "Permissions"}
+      <p>
+        Default deny. Any matching deny wins. Use an exact command or a final *
+        for zero or more arguments. Only agent arguments are matched.
+      </p>
+      {#each draft.rules as r, i}
+        <section>
+          <div class="pair">
+            <label
+              >Agent<select bind:value={r.npub}
+                ><option value="">Choose agent</option
+                >{#each draft.agents as a}<option value={a.npub}
+                    >{a.label} · {a.npub.slice(-8)}</option
+                  >{/each}</select
+              ></label
+            >
+            <label
+              >Template<select bind:value={r.template}
+                ><option value="">Choose template</option
+                >{#each draft.templates as t}<option value={t.id}>{t.id}</option
+                  >{/each}</select
+              ></label
+            >
+            <label
+              >Pattern<input
+                bind:value={r.pattern}
+                placeholder="deploy *"
+              /></label
+            >
+            <label
+              >Access<select bind:value={r.effect}
+                ><option value="deny">Deny</option><option value="allow"
+                  >Allow</option
+                ></select
+              ></label
+            >
+          </div>
+          <button
+            onclick={() =>
+              (draft.rules = draft.rules.filter((_, j) => j !== i))}
+            >Remove rule</button
+          >
+        </section>
+      {/each}
+      <button
+        onclick={() =>
+          (draft.rules = [
+            ...draft.rules,
+            { npub: "", template: "", pattern: "", effect: "deny" },
+          ])}>+ Add permission</button
+      >
+    {:else if page === "Review & import"}
+      <p>
+        Replace the complete policy. Paste policy JSON without secret values.
+        Unreviewed JSON edits are discarded on leaving this tab.
+      </p>
+      <label
+        >Draft policy<textarea
+          bind:value={text}
+          oninput={() => (reviewed = null)}
+          spellcheck="false"
+        ></textarea></label
+      >
+      <button class="primary" onclick={review}>Validate & review</button>
+      {#if reviewed}
+        {#if reviewed.after.templates.some((t) => t.trusted_stdout)}<p
+            class="warning"
+          >
+            Trusted stdout enabled. Partial, encoded or derived secrets can leak
+            to agents.
+          </p>{/if}
+        {#if reviewed.after.rules.some((r) => r.effect === "allow" && r.pattern.endsWith("*"))}<p
+            class="warning"
+          >
+            Wildcard grant · the agent can choose additional flags. These may
+            redirect credentials or run code. Approve only for a trusted agent
+            and reviewed CLI.
+          </p>{/if}
+        <p>
+          Applying approves all proposed executable SHA-256 fingerprints. Verify
+          every change. Missing fingerprints disable the corresponding tool.
+        </p>
+        <div class="pair">
+          <div>
+            <h3>Active</h3>
+            <pre>{pretty(reviewed.oldPins)}
+{pretty(reviewed.before)}</pre>
+          </div>
+          <div>
+            <h3>Proposed</h3>
+            <pre>{pretty(reviewed.pins)}
+{pretty(reviewed.after)}</pre>
+          </div>
+        </div>
+        <button
+          onclick={() => {
+            if (reviewed) draft = reviewed.after;
+            navigate("Templates");
+          }}>Edit proposal</button
+        >
+        <button class="primary" onclick={apply}>Apply reviewed policy</button>
+      {/if}
+    {:else if page === "Simulator"}
+      <p>
+        Check active permissions without launching a process. Enter words or a
+        JSON string array for arguments containing spaces.
+      </p>
+      <section oninput={() => (result = "")}>
         <label
-          >Credential<select bind:value={credential}
-            >{#each data.credentials as c}<option value={c.id}
-                >{c.id} · {c.action}</option
+          >Agent<select bind:value={npub}
+            ><option value="">Choose agent</option
+            >{#each data.policy.agents as a}<option value={a.npub}
+                >{a.label} · {a.npub.slice(-8)}</option
               >{/each}</select
           ></label
         >
         <label
-          >Resource<input
-            bind:value={resource}
-            placeholder={selected?.action === "github.repo"
-              ? "owner/repo"
-              : "app"}
+          >Template<select bind:value={template}
+            ><option value="">Choose template</option
+            >{#each data.policy.templates as t}<option value={t.id}
+                >{t.id}</option
+              >{/each}</select
+          ></label
+        >
+        <label
+          >Arguments<input
+            bind:value={args}
+            placeholder="deploy -a web"
           /></label
         >
-      </div>
-      {#if page === "Policies"}<select aria-label="Decision" bind:value={effect}
-          ><option>allow</option><option>deny</option></select
-        >
-        <button
-          disabled={!selected || !resource || !npub}
-          onclick={() => {
-            draft = [
-              ...draft,
-              { npub, credential, action: selected!.action, effect, resource },
-            ];
-            review = null;
-          }}>Add to draft</button
-        >
-      {:else}<button
-          class="primary"
-          disabled={!selected}
-          onclick={() => run(simulate)}>Check access</button
-        >{/if}
-    </article>
-    {#if page === "Policies"}
-      <h2>Draft · {draft.length} rules</h2>
-      {#each draft as r, j}<section>
-          <div>
-            <strong>{r.effect}</strong> · {r.credential} · {r.action} · {r.resource}<br
-            />{r.npub}
-          </div>
-          <button
-            onclick={() => {
-              draft = draft.filter((_, i) => i !== j);
-              review = null;
-            }}>Remove</button
-          >
+        <button class="primary" disabled={!npub || !template} onclick={simulate}
+          >Simulate</button
+        > <strong>{result.toUpperCase()}</strong>
+      </section>
+    {:else}
+      <p>
+        Last 100 requests in memory. Arguments and child output are omitted.
+      </p>
+      <button onclick={() => perform(refresh)}>Refresh</button>
+      {#each [...data.audit].reverse() as entry}<section>
+          <strong>{entry.result.toUpperCase()} · {entry.action || "—"}</strong>
+          · {new Date(entry.time * 1000).toLocaleString()}
+          <p>{entry.actor || "Unverified"}</p>
         </section>{/each}
-      <details>
-        <summary>Import or copy JSON template</summary><textarea
-          aria-label="Template JSON"
-          bind:value={template}
-          placeholder="Paste rules JSON"
-        ></textarea>
-        <button
-          onclick={() =>
-            run(async () => {
-              let t = JSON.parse(template);
-              if (Object.keys(t).join() !== "rules") throw Error();
-              await check(t.rules);
-            })}>Review import</button
-        >
-        <button
-          onclick={() => (template = JSON.stringify({ rules: draft }, null, 2))}
-          >Show draft JSON</button
-        >
-      </details>
-      <button onclick={() => run(() => check(draft))}>Review replacement</button
-      >
-      {#if review}<article>
-          <h2>Replace all active rules</h2>
-          <div class="grid">
-            {#each [review.before, review.after] as list, i}<div>
-                {i ? "Proposed" : "Current"}
-                <pre>{JSON.stringify(list, null, 2)}</pre>
-              </div>{/each}
-          </div>
-          <button class="primary" onclick={() => run(apply)}
-            >Activate reviewed rules</button
-          >
-        </article>{/if}
-    {/if}{/if}
+    {/if}
+  </fieldset>
 </main>
 
 <style>
+  input[type="checkbox"] {
+    width: auto;
+    display: inline;
+    margin-right: 6px;
+  }
   :global(body) {
     margin: 0;
-    background: #f4f6f3;
-    color: #153631;
-    font: 15px/1.55 system-ui;
+    font: 14px/1.5 system-ui;
+    color: #173235;
+    background: #f4f6f4;
   }
   aside {
     position: fixed;
     inset: 0 auto 0 0;
-    width: 166px;
-    background: #103932;
-    color: white;
-    padding: 34px 20px;
+    width: 178px;
+    background: #123236;
+    color: #edf6f3;
+    padding: 24px 18px;
+    overflow: auto;
   }
-  aside strong {
-    font-size: 25px;
-  }
-  b {
-    color: #b6ee92;
-  }
-  small {
-    display: block;
-    letter-spacing: 2px;
-    margin: 52px 8px 12px;
-    color: #adcbc5;
-  }
-  footer {
-    position: absolute;
-    bottom: 30px;
-    color: #b3cdc5;
-    font-size: 13px;
-  }
-  i {
-    display: inline-block;
-    background: #c6e29f;
-    padding: 4px;
-    border-radius: 50%;
-    margin-right: 6px;
-  }
-  main {
-    margin-left: 206px;
-    padding: 24px 5%;
-    max-width: 980px;
-  }
-  header,
-  section {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-  }
-  h1 {
-    font-size: 34px;
+  h1,
+  h2 {
+    margin: 0;
+    font-size: 27px;
     letter-spacing: -1px;
   }
-  h2 {
-    font-size: 19px;
-    margin-top: 28px;
+  small {
+    color: #97dace;
+    letter-spacing: 1px;
   }
-  p {
-    color: #516763;
-  }
-  article,
-  section,
-  details {
-    background: white;
-    padding: 20px;
-    border: 1px solid #d5e2dd;
-    border-radius: 14px;
-    margin: 12px 0;
-    overflow-wrap: anywhere;
+  nav {
+    margin: 34px 0;
   }
   button,
   input,
-  textarea,
-  select {
-    background: white;
-    color: inherit;
+  select,
+  textarea {
     font: inherit;
-    padding: 10px 14px;
-    border-radius: 8px;
-    border: 1px solid #cadad4;
-    max-width: 100%;
+    border-radius: 7px;
+    border: 1px solid #c6d4d0;
+    padding: 9px 12px;
+    color: inherit;
+    background: white;
     box-sizing: border-box;
   }
-  button,
-  summary {
-    cursor: pointer;
+  button {
     font-weight: 600;
+    cursor: pointer;
+    margin: 3px 0;
   }
-  button:hover {
-    background: #d3efdb;
-  }
-  aside button {
-    display: block;
-    text-align: left;
-    background: transparent;
-    width: 100%;
-    border: none;
-    margin-bottom: 6px;
-  }
-  aside button:hover,
+  button:hover,
   .active {
-    background: #24584d;
-    color: #c5fca6;
-  }
-  .primary {
-    background: #10624e;
-    color: white;
-  }
-  .primary:hover {
-    background: #084135;
-  }
-  .danger {
-    color: #aa3626;
+    background: #d9f1eb;
+    color: #153d37;
   }
   button:disabled {
     opacity: 0.5;
+    cursor: default;
   }
-  .grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 16px;
+  aside button {
+    width: 100%;
+    background: transparent;
+    border-color: #416064;
+    text-align: left;
+  }
+  nav button {
+    border: none;
+  }
+  main {
+    margin-left: 214px;
+    padding: 32px;
+    max-width: 940px;
+  }
+  header,
+  .row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .row strong {
+    margin-right: auto;
+  }
+  .warning,
+  p[role] {
+    padding: 12px 15px;
+    background: #fff0ce;
+    border-radius: 9px;
+  }
+  p[role] {
+    background: #d5eddf;
+  }
+  fieldset {
+    border: 0;
+    margin: 0;
+    padding: 0;
+    min-width: 0;
+  }
+  section,
+  pre {
+    padding: 20px;
+    border-radius: 12px;
+    border: 1px solid #d9e2de;
+    background: white;
+    margin: 15px 0;
+    overflow-wrap: anywhere;
+  }
+  .primary {
+    background: #086556;
+    color: white;
   }
   label {
     display: block;
-    font-size: 13px;
     font-weight: 600;
-    margin-bottom: 16px;
+    margin-bottom: 14px;
   }
   input,
-  textarea,
-  label select {
+  select,
+  textarea {
+    display: block;
     width: 100%;
-    margin-top: 6px;
     font-weight: 400;
+    margin-top: 5px;
   }
-  textarea {
-    height: 150px;
+  .pair {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 14px;
   }
-  pre,
-  textarea {
-    white-space: pre-wrap;
+  textarea,
+  pre {
     font: 12px/1.6 monospace;
+    white-space: pre-wrap;
   }
-  p[role] {
-    padding: 14px;
-    background: #d5eddf;
-    border-radius: 8px;
+  textarea {
+    height: 260px;
   }
 </style>

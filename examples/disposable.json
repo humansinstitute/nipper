@@ -1,18 +1,30 @@
 {
+  "agents": [
+    {
+      "label": "Disposable",
+      "npub": "npub1rwzv24nmzfjypx2a8m264ws9vht3uxp5vpypnluuzl67n4waq78suk0wul"
+    }
+  ],
+  "templates": [
+    {
+      "id": "demo",
+      "label": "Disposable",
+      "command": "DEMO_TOKEN=<tokenA> true *",
+      "executable": "/usr/bin/true"
+    }
+  ],
   "rules": [
     {
       "npub": "npub1rwzv24nmzfjypx2a8m264ws9vht3uxp5vpypnluuzl67n4waq78suk0wul",
-      "credential": "demo",
-      "action": "github.repo",
-      "resource": "acme/private",
-      "effect": "deny"
+      "template": "demo",
+      "pattern": "deploy *",
+      "effect": "allow"
     },
     {
       "npub": "npub1rwzv24nmzfjypx2a8m264ws9vht3uxp5vpypnluuzl67n4waq78suk0wul",
-      "credential": "demo",
-      "action": "github.repo",
-      "resource": "acme/*",
-      "effect": "allow"
+      "template": "demo",
+      "pattern": "deploy private *",
+      "effect": "deny"
     }
   ]
 }

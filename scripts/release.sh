@@ -15,6 +15,7 @@ fi
 python3 scripts/audit.py < "$deny"
 npm ci --ignore-scripts --no-audit
 npm run build
+bash scripts/check-upgrade.sh
 export MACOSX_DEPLOYMENT_TARGET=12.0
 export CARGO_TARGET_DIR="$PWD/target/mac"
 export RUSTFLAGS="--remap-path-prefix=$HOME=/build --remap-path-prefix=$PWD=/src"

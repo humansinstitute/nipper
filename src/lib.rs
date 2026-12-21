@@ -1,4 +1,4 @@
-use anyhow::{Result, bail, ensure};
+use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -90,8 +90,19 @@ pub fn request(path: &str, body: &str, auth: &str) -> Result<String> {
 pub fn admin(body: &str) -> Result<String> {
     request("/admin", body, "")
 }
+struct Deadline<'a>(&'a UnixStream, std::time::Instant);
+impl Read for Deadline<'_> {
+    fn read(&mut self, b: &mut [u8]) -> std::io::Result<usize> {
+        let remaining = self.1.saturating_duration_since(std::time::Instant::now());
+        if remaining.is_zero() {
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
+        self.0.set_read_timeout(Some(remaining))?;
+        self.0.read(b)
+    }
+}
 pub fn read(s: &UnixStream) -> Result<(String, String, Vec<u8>)> {
-    s.set_read_timeout(Some(Duration::from_secs(3)))?;
+    let s = Deadline(s, std::time::Instant::now() + Duration::from_secs(3));
     let mut r = BufReader::new(s.take((LIMIT + 8192) as u64));
     let mut h = String::new();
     loop {
@@ -146,34 +157,24 @@ pub fn read(s: &UnixStream) -> Result<(String, String, Vec<u8>)> {
 #[serde(deny_unknown_fields)]
 pub struct Command {
     pub instance: String,
-    pub credential: String,
-    pub args: Vec<String>,
+    pub operation: Operation,
 }
-pub fn parse(args: &[String]) -> Result<(&'static str, &str)> {
-    match args {
-        [t, a, f, r] if t == "caprover" && a == "deploy" && f == "-a" && name(r) => {
-            Ok(("caprover.deploy", r))
-        }
-        [t, a, b, r]
-            if t == "gh" && a == "repo" && b == "view" && resource("github.repo", r, false) =>
-        {
-            Ok(("github.repo", r))
-        }
-        _ => bail!("unsupported"),
-    }
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "lowercase", deny_unknown_fields)]
+pub enum Operation {
+    List {},
+    Describe { template: String },
+    Run { template: String, args: Vec<String> },
 }
 pub fn name(s: &str) -> bool {
     s.len() <= 63
         && s.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
         && s.bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == 45)
+            .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
 }
-pub fn resource(a: &str, r: &str, wild: bool) -> bool {
-    let parts: Vec<_> = r.split('/').collect();
-    let valid = |p: &str| name(p) || (wild && p == "*");
-    match (a, parts.as_slice()) {
-        ("github.repo", [org, repo]) => valid(org) && valid(repo),
-        ("caprover.deploy", [app]) => valid(app),
-        _ => false,
-    }
+pub fn valid_args(args: &[String]) -> bool {
+    args.len() <= 64
+        && args
+            .iter()
+            .all(|a| !a.is_empty() && a.len() <= 1024 && !a.chars().any(char::is_control))
 }

@@ -3,352 +3,149 @@
   "oneOf": [
     {
       "type": "object",
+      "required": [
+        "op"
+      ],
       "properties": {
         "op": {
           "const": "status"
         }
       },
-      "required": [
-        "op"
-      ],
       "additionalProperties": false
     },
     {
       "type": "object",
+      "required": [
+        "op",
+        "id",
+        "value"
+      ],
       "properties": {
         "op": {
           "const": "put"
         },
         "id": {
           "type": "string",
-          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}$"
         },
         "value": {
-          "oneOf": [
-            {
-              "type": "object",
-              "properties": {
-                "action": {
-                  "const": "github.repo"
-                },
-                "token": {
-                  "type": "string",
-                  "pattern": "^[!-~]{1,4096}$"
-                }
-              },
-              "required": [
-                "action",
-                "token"
-              ],
-              "additionalProperties": false
-            },
-            {
-              "type": "object",
-              "properties": {
-                "action": {
-                  "const": "caprover.deploy"
-                },
-                "token": {
-                  "type": "string",
-                  "pattern": "^[!-~]{1,4096}$"
-                },
-                "origin": {
-                  "type": "string",
-                  "pattern": "^https://[^/?#@]{1,504}$"
-                },
-                "app": {
-                  "type": "string",
-                  "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
-                },
-                "image": {
-                  "type": "string",
-                  "pattern": "^[a-zA-Z0-9./:@_-]{1,512}$"
-                }
-              },
-              "required": [
-                "action",
-                "token",
-                "origin",
-                "app",
-                "image"
-              ],
-              "additionalProperties": false
-            }
-          ]
+          "type": "string",
+          "minLength": 1
         }
       },
-      "required": [
-        "op",
-        "id",
-        "value"
-      ],
       "additionalProperties": false
     },
     {
       "type": "object",
+      "required": [
+        "op",
+        "id",
+        "value",
+        "instance"
+      ],
+      "properties": {
+        "op": {
+          "const": "rotate"
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}$"
+        },
+        "value": {
+          "type": "string",
+          "minLength": 1
+        },
+        "instance": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "required": [
+        "op",
+        "id"
+      ],
       "properties": {
         "op": {
           "const": "remove"
         },
         "id": {
           "type": "string",
-          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}$"
         }
       },
-      "required": [
-        "op",
-        "id"
-      ],
       "additionalProperties": false
     },
     {
       "type": "object",
-      "properties": {
-        "op": {
-          "const": "simulate"
-        },
-        "credential": {
-          "type": "string",
-          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
-        },
-        "npub": {
-          "type": "string",
-          "pattern": "^npub1[023456789acdefghjklmnpqrstuvwxyz]{58}$"
-        },
-        "args": {
-          "oneOf": [
-            {
-              "type": "array",
-              "prefixItems": [
-                {
-                  "const": "gh"
-                },
-                {
-                  "const": "repo"
-                },
-                {
-                  "const": "view"
-                },
-                {
-                  "type": "string",
-                  "pattern": "^[a-z0-9][a-z0-9-]{0,62}/[a-z0-9][a-z0-9-]{0,62}$"
-                }
-              ],
-              "minItems": 4,
-              "maxItems": 4
-            },
-            {
-              "type": "array",
-              "prefixItems": [
-                {
-                  "const": "caprover"
-                },
-                {
-                  "const": "deploy"
-                },
-                {
-                  "const": "-a"
-                },
-                {
-                  "type": "string",
-                  "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
-                }
-              ],
-              "minItems": 4,
-              "maxItems": 4
-            }
-          ]
-        }
-      },
       "required": [
         "op",
-        "credential",
-        "npub",
-        "args"
+        "policy"
       ],
-      "additionalProperties": false
-    },
-    {
-      "type": "object",
       "properties": {
         "op": {
           "const": "review"
         },
-        "rules": {
-          "type": "array",
-          "maxItems": 128,
-          "items": {
-            "oneOf": [
-              {
-                "type": "object",
-                "properties": {
-                  "npub": {
-                    "type": "string",
-                    "pattern": "^npub1[023456789acdefghjklmnpqrstuvwxyz]{58}$"
-                  },
-                  "credential": {
-                    "type": "string",
-                    "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
-                  },
-                  "action": {
-                    "const": "github.repo"
-                  },
-                  "resource": {
-                    "type": "string",
-                    "pattern": "^(?:[a-z0-9][a-z0-9-]{0,62}|\\*)/(?:[a-z0-9][a-z0-9-]{0,62}|\\*)$"
-                  },
-                  "effect": {
-                    "enum": [
-                      "allow",
-                      "deny"
-                    ]
-                  }
-                },
-                "required": [
-                  "npub",
-                  "credential",
-                  "action",
-                  "resource",
-                  "effect"
-                ],
-                "additionalProperties": false
-              },
-              {
-                "type": "object",
-                "properties": {
-                  "npub": {
-                    "type": "string",
-                    "pattern": "^npub1[023456789acdefghjklmnpqrstuvwxyz]{58}$"
-                  },
-                  "credential": {
-                    "type": "string",
-                    "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
-                  },
-                  "action": {
-                    "const": "caprover.deploy"
-                  },
-                  "resource": {
-                    "type": "string",
-                    "pattern": "^(?:[a-z0-9][a-z0-9-]{0,62}|\\*)$"
-                  },
-                  "effect": {
-                    "enum": [
-                      "allow",
-                      "deny"
-                    ]
-                  }
-                },
-                "required": [
-                  "npub",
-                  "credential",
-                  "action",
-                  "resource",
-                  "effect"
-                ],
-                "additionalProperties": false
-              }
-            ]
-          }
+        "policy": {
+          "$ref": "policy.json"
         }
       },
-      "required": [
-        "op",
-        "rules"
-      ],
       "additionalProperties": false
     },
     {
       "type": "object",
+      "required": [
+        "op",
+        "policy",
+        "review"
+      ],
       "properties": {
         "op": {
           "const": "apply"
         },
-        "rules": {
-          "type": "array",
-          "maxItems": 128,
-          "items": {
-            "oneOf": [
-              {
-                "type": "object",
-                "properties": {
-                  "npub": {
-                    "type": "string",
-                    "pattern": "^npub1[023456789acdefghjklmnpqrstuvwxyz]{58}$"
-                  },
-                  "credential": {
-                    "type": "string",
-                    "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
-                  },
-                  "action": {
-                    "const": "github.repo"
-                  },
-                  "resource": {
-                    "type": "string",
-                    "pattern": "^(?:[a-z0-9][a-z0-9-]{0,62}|\\*)/(?:[a-z0-9][a-z0-9-]{0,62}|\\*)$"
-                  },
-                  "effect": {
-                    "enum": [
-                      "allow",
-                      "deny"
-                    ]
-                  }
-                },
-                "required": [
-                  "npub",
-                  "credential",
-                  "action",
-                  "resource",
-                  "effect"
-                ],
-                "additionalProperties": false
-              },
-              {
-                "type": "object",
-                "properties": {
-                  "npub": {
-                    "type": "string",
-                    "pattern": "^npub1[023456789acdefghjklmnpqrstuvwxyz]{58}$"
-                  },
-                  "credential": {
-                    "type": "string",
-                    "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
-                  },
-                  "action": {
-                    "const": "caprover.deploy"
-                  },
-                  "resource": {
-                    "type": "string",
-                    "pattern": "^(?:[a-z0-9][a-z0-9-]{0,62}|\\*)$"
-                  },
-                  "effect": {
-                    "enum": [
-                      "allow",
-                      "deny"
-                    ]
-                  }
-                },
-                "required": [
-                  "npub",
-                  "credential",
-                  "action",
-                  "resource",
-                  "effect"
-                ],
-                "additionalProperties": false
-              }
-            ]
-          }
+        "policy": {
+          "$ref": "policy.json"
         },
         "review": {
           "type": "string",
-          "pattern": "^[0-9a-f]{48}$"
+          "minLength": 1
         }
       },
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
       "required": [
         "op",
-        "rules",
-        "review"
+        "npub",
+        "template",
+        "args"
       ],
+      "properties": {
+        "op": {
+          "const": "simulate"
+        },
+        "npub": {
+          "type": "string",
+          "minLength": 1
+        },
+        "template": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}$"
+        },
+        "args": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "maxItems": 64
+        }
+      },
       "additionalProperties": false
     }
   ]

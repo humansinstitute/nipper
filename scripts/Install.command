@@ -11,17 +11,25 @@ cli="$HOME/.local/bin/nipper"
 plist="$HOME/Library/LaunchAgents/$label.plist"
 run="$HOME/.nipper-preview"
 [[ $UID != 0 && $HOME == /* && ${#run} -lt 90 ]] || exit 1
-launchctl print "$domain" >/dev/null
-if launchctl print "$domain/$label" >/dev/null 2>&1; then
-    echo "Already running. See MACOS.md before replacing."
-    exit 1
-fi
+[[ $# == 0 || ( $# == 1 && $1 == --check ) ]] || exit 1
+for parent in "$HOME/Applications" "$HOME/.local" "$HOME/.local/bin" "$HOME/Library" "$HOME/Library/LaunchAgents"; do
+    [[ ! -L $parent && ( ! -e $parent || -d $parent ) ]] || exit 1
+done
 for item in "$app" "$cli" "$plist" "$run"; do
     if [[ -e $item || -L $item ]]; then
         echo "Refusing to replace $item. See MACOS.md."
         exit 1
     fi
 done
+if [[ ${1:-} == --check ]]; then
+    echo "Destination paths are clear. No changes made."
+    exit 0
+fi
+launchctl print "$domain" >/dev/null
+if launchctl print "$domain/$label" >/dev/null 2>&1; then
+    echo "Already running. See MACOS.md before replacing."
+    exit 1
+fi
 codesign --verify --deep --strict Nipper.app
 mkdir -p "${app:h}" "${cli:h}" "${plist:h}"
 mkdir "$run"

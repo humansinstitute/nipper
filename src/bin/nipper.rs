@@ -17,33 +17,42 @@ fn run() -> Result<()> {
         return Ok(());
     }
     let prep = a.first().is_some_and(|x| x == "prepare");
-    let rest = if prep {
-        &a[1..]
-    } else {
-        ensure!(a.starts_with(&["exec".into(), "--auth-stdin".into()]));
-        &a[2..]
+    let operation = match &a[usize::from(prep)..] {
+        [x] if x == "list" => Operation::List {},
+        [x, id] if x == "describe" && name(id) => Operation::Describe {
+            template: id.clone(),
+        },
+        [id, sep, args @ ..] if name(id) && sep == "--" && valid_args(args) => Operation::Run {
+            template: id.clone(),
+            args: args.into(),
+        },
+        _ => anyhow::bail!("usage"),
     };
-    let [flag, id, sep, args @ ..] = rest else {
-        anyhow::bail!("usage")
-    };
-    ensure!(flag == "--credential" && name(id) && sep == "--");
-    parse(args)?;
     let instance = serde_json::from_str::<Value>(&request("/instance", "{}", "")?)?["instance"]
         .as_str()
         .unwrap_or_default()
         .to_string();
     let body = serde_json::to_string(&Command {
         instance,
-        credential: id.clone(),
-        args: args.into(),
+        operation,
     })?;
     if prep {
+        use chacha20poly1305::{AeadCore, XChaCha20Poly1305, aead::OsRng};
+        let mut signed = tags(body.as_bytes());
+        signed.as_array_mut().unwrap().push(json!([
+            "nonce",
+            hex::encode(XChaCha20Poly1305::generate_nonce(&mut OsRng))
+        ]));
         println!(
             "{}",
-            json!({"body":body,"event":{"kind":27235,"created_at":now(),"content":"","tags":tags(body.as_bytes())}})
+            json!({"body":body,"event":{"kind":27235,"created_at":now(),"content":"","tags":signed}})
         )
     } else {
-        println!("{}", request("/v1/exec", &body, input()?.trim())?)
+        let response: Value = serde_json::from_str(&request("/v1/exec", &body, input()?.trim())?)?;
+        println!("{response}");
+        if let Some(code) = response["exit"].as_u64().filter(|c| *c != 0) {
+            std::process::exit(code as i32)
+        }
     }
     Ok(())
 }
